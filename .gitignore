@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+dist/
+Data.rsdk
+RSDKv5U
+Settings.ini
+log.txt
