@@ -14,7 +14,8 @@ rsdk = root / "RSDKv5/RSDK"
 for name, where in (("C5RenderDevice", "Graphics/C5"), ("C5AudioDevice", "Audio/C5")):
     for ext in (".hpp", ".cpp"):
         shutil.copy(HERE / "src" / (name + ext), rsdk / where / (name + ext))
-shutil.copy(HERE / "src" / "C5Video.cpp", rsdk / "Graphics/C5" / "C5Video.cpp")
+for name in ("C5Video.cpp", "C5Scene3D.cpp"):
+    shutil.copy(HERE / "src" / name, rsdk / "Graphics/C5" / name)
 
 
 def patch(path, edits):
@@ -115,6 +116,65 @@ patch(rsdk / "Graphics/Scene3D.hpp", [
      "        memset(scn->normals, 0, sizeof(Scene3DVertex) * verts);\n"
      "        memset(scn->faceVertCounts, 0, sizeof(uint8) * faces);\n"
      "        memset(scn->faceBuffer, 0, sizeof(Scene3DFace) * faces);\n"),
+])
+# The UFO special stages' 3D: each model vertex transformed, projected and lit
+# once instead of once per face corner (src/C5Scene3D.cpp). Same pixels;
+# C5_FAST=0 goes back to the engine's own loops.
+patch(rsdk / "Graphics/Scene3D.cpp", [
+    ("    MODEL_USECOLOURS  = 1 << 2,\n};\n",
+     "    MODEL_USECOLOURS  = 1 << 2,\n};\n\n#include \"C5/C5Scene3D.cpp\"\n"),
+    ("void RSDK::AddModelToScene(uint16 modelFrames, uint16 sceneIndex, uint8 drawMode, Matrix *matWorld, Matrix *matNormals, color color)\n{\n",
+     "void RSDK::AddModelToScene(uint16 modelFrames, uint16 sceneIndex, uint8 drawMode, Matrix *matWorld, Matrix *matNormals, color color)\n{\n"
+     "    if (C5::fastEngine) {\n"
+     "        C5::AddModel(modelFrames, sceneIndex, NULL, drawMode, matWorld, matNormals, color, false);\n"
+     "        return;\n"
+     "    }\n"),
+    ("void RSDK::AddMeshFrameToScene(uint16 modelFrames, uint16 sceneIndex, Animator *animator, uint8 drawMode, Matrix *matWorld, Matrix *matNormals,\n"
+     "                               color color)\n{\n",
+     "void RSDK::AddMeshFrameToScene(uint16 modelFrames, uint16 sceneIndex, Animator *animator, uint8 drawMode, Matrix *matWorld, Matrix *matNormals,\n"
+     "                               color color)\n{\n"
+     "    if (C5::fastEngine) {\n"
+     "        C5::AddModel(modelFrames, sceneIndex, animator, drawMode, matWorld, matNormals, color, true);\n"
+     "        return;\n"
+     "    }\n"),
+    ("void RSDK::Draw3DScene(uint16 sceneID)\n{\n",
+     "void RSDK::Draw3DScene(uint16 sceneID)\n{\n"
+     "    if (C5::fastEngine && C5::Draw3DScene(sceneID))\n"
+     "        return;\n"),
+])
+# DrawLayerRotozoom (the UFO stages' floor) looked the tile up again for every
+# pixel; it only changes when the position moves into another 16x16 tile.
+ROTOZOOM_LOOP = ("        for (int32 cx = 0; cx < lineSize; ++cx) {\n"
+                 "            int32 tx = posX >> 20;\n"
+                 "            int32 ty = posY >> 20;\n"
+                 "            int32 x  = FROM_FIXED(posX) & 0xF;\n"
+                 "            int32 y  = FROM_FIXED(posY) & 0xF;\n\n"
+                 "            uint16 tile = layout[((width >> 4) & tx) + (((height >> 4) & ty) << layer->widthShift)] & 0xFFF;\n"
+                 "            uint8 idx   = tilesetPixels[TILE_SIZE * (y + TILE_SIZE * tile) + x];\n")
+ROTOZOOM_FAST = ("        if (C5::fastEngine) {\n"
+                 "            int32 dx = scanline->deform.x, dy = scanline->deform.y;\n"
+                 "            int32 wmask = width >> 4, hmask = height >> 4, wshift = layer->widthShift;\n"
+                 "            int32 lastKey           = -1;\n"
+                 "            const uint8 *tilePixels = tilesetPixels;\n"
+                 "            for (int32 cx = 0; cx < lineSize; ++cx) {\n"
+                 "                int32 key = (wmask & (posX >> 20)) + ((hmask & (posY >> 20)) << wshift);\n"
+                 "                if (key != lastKey) {\n"
+                 "                    lastKey    = key;\n"
+                 "                    tilePixels = &tilesetPixels[TILE_SIZE * TILE_SIZE * (layout[key] & 0xFFF)];\n"
+                 "                }\n"
+                 "                uint8 idx = tilePixels[TILE_SIZE * (FROM_FIXED(posY) & 0xF) + (FROM_FIXED(posX) & 0xF)];\n"
+                 "                if (idx)\n"
+                 "                    *frameBuffer = activePalette[idx];\n"
+                 "                posX += dx;\n"
+                 "                posY += dy;\n"
+                 "                ++frameBuffer;\n"
+                 "            }\n"
+                 "        }\n"
+                 "        else\n")
+patch(rsdk / "Scene/Scene.cpp", [
+    ('#include "RSDK/Core/RetroEngine.hpp"\n',
+     '#include "RSDK/Core/RetroEngine.hpp"\n\nnamespace C5\n{\nextern bool fastEngine;\n}\n'),
+    (ROTOZOOM_LOOP, ROTOZOOM_FAST + ROTOZOOM_LOOP),
 ])
 # foreach_all walks every entity slot (2368 of them, about 1.1 KB apart), so each
 # step is a cache miss; objects such as Oil Ocean's warp doors do it every frame.

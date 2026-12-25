@@ -42,14 +42,20 @@ uint32 *draw;
 // refresh has passed since the switch: by then the panel has left it
 const uint64 REFRESH_NS = 16666667ull + 500000ull;
 uint64 switchNs;
-// Better than waiting the worst case: the display controller's DC_RDMA_CHAIN_SITE
-// (0x13050000 + 0x2204) shows a page's descriptor as soon as the switch is asked
-// for, and goes back to its usual value at the refresh that takes it. Read through
-// /dev/mem, read only. C5_DPU=0 leaves it alone.
+// Better than waiting the worst case, read from the display controller through
+// /dev/mem, read only (C5_DPU=0 leaves it alone). FlashForge's driver: its
+// DC_RDMA_CHAIN_SITE (0x13050000 + 0x2204) shows a page's descriptor as soon as the
+// switch is asked for, and goes back to its usual value at the refresh that takes
+// it. Ingenic's (kernel 6.6): the chain site moves at once and stays, but
+// DC_RDMA_SITE (+ 0x3110) is the address being scanned out, so the old page is free
+// once that has left it.
 const off_t DPU_PAGE    = 0x13052000;
 const int32 CHAIN_SITE  = 0x204 / 4;
+const int32 RDMA_SITE   = 0x1110 / 4;
 volatile uint32 *dpu;
-uint32 siteAsked; // the value right after the switch was asked for
+uint32 siteAsked; // FlashForge's driver: the value right after the switch was asked for
+bool scanSite;    // Ingenic's driver: watch DC_RDMA_SITE
+uint32 fbPhys, pageSpan;
 int32 rotate = 1; // 1 matches GrumpyScreen's display_rotate: 1; 3 is the other way up
 
 // RGB565 -> panel colour, with the fade's dimming. The game thread and the display
@@ -173,9 +179,9 @@ void ShowBackPage()
     fbVar.yoffset = backPage * PANEL_H;
     uint32 before = dpu ? dpu[CHAIN_SITE] : 0;
     ioctl(fbFd, FBIOPAN_DISPLAY, &fbVar);
-    switchNs = NowNs();
-    siteAsked = dpu ? dpu[CHAIN_SITE] : 0;
-    if (dpu && siteAsked == before) // not what it does on the C5: wait the worst case
+    switchNs  = NowNs();
+    siteAsked = dpu && !scanSite ? dpu[CHAIN_SITE] : 0;
+    if (siteAsked == before) // not what it does on the C5: wait the worst case
         siteAsked = 0;
     backPage ^= 1;
     draw = screen + backPage * PANEL_H * stride;
@@ -187,14 +193,18 @@ void WaitForBackPage()
     if (pages < 2 || !switchNs)
         return;
     uint64 now = NowNs();
-    if (dpu && siteAsked) {
+    if (dpu && (siteAsked || scanSite)) {
+        uint32 oldPage = fbPhys + backPage * pageSpan;
+        auto takenNow  = [oldPage] {
+            return scanSite ? dpu[RDMA_SITE] - oldPage >= pageSpan : dpu[CHAIN_SITE] != siteAsked;
+        };
         // until the refresh takes the new page, polled every 0.1 ms, never past the worst case
-        bool taken = dpu[CHAIN_SITE] != siteAsked;
+        bool taken = takenNow();
         while (!taken && now - switchNs < REFRESH_NS) {
             struct timespec ts = { 0, 100000 };
             nanosleep(&ts, NULL);
             now   = NowNs();
-            taken = dpu[CHAIN_SITE] != siteAsked;
+            taken = takenNow();
         }
         // how long a switch takes, from asking to the refresh that takes it; one seen
         // already taken here only says it took less than this
@@ -241,9 +251,13 @@ void OnProfile(int sig, siginfo_t *info, void *ctx)
     (void)info;
     int32 i = __atomic_fetch_add(&profCount, 1, __ATOMIC_RELAXED);
     if (i < PROF_MAX) {
+#if defined(__mips__)
         ucontext_t *uc         = (ucontext_t *)ctx;
         profSamples[i * 3]     = (uint32)uc->uc_mcontext.pc;
         profSamples[i * 3 + 1] = (uint32)uc->uc_mcontext.gregs[31];
+#else // the program counter is only read on the printer
+        (void)ctx;
+#endif
         profSamples[i * 3 + 2] = (uint32)syscall(SYS_gettid);
     }
 }
@@ -1207,12 +1221,16 @@ bool RenderDevice::Init()
         }
         C5::stride      = fix.line_length / 4;
         C5::screenBytes = fix.smem_len;
+        C5::scanSite    = strncmp(fix.id, "ingenicfb", 9) == 0;
+        C5::fbPhys      = fix.smem_start;
         var.xoffset = var.yoffset = 0; // the first page, wherever the last program left the display
         ioctl(fd, FBIOPAN_DISPLAY, &var);
         C5::fbVar = var;
         const char *p = getenv("C5_PAGES");
-        if (var.yres_virtual >= 2 * var.yres && fix.smem_len >= 2u * fix.line_length * var.yres && !(p && atoi(p) == 1))
-            C5::pages = 2;
+        if (var.yres_virtual >= 2 * var.yres && fix.smem_len >= 2u * fix.line_length * var.yres && !(p && atoi(p) == 1)) {
+            C5::pages    = 2;
+            C5::pageSpan = fix.smem_len / 2;
+        }
     }
     C5::screen = (uint32 *)mmap(NULL, C5::screenBytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (C5::screen == MAP_FAILED) {
@@ -1231,7 +1249,7 @@ bool RenderDevice::Init()
     if (C5::pages > 1 && !(d && atoi(d) == 0)) {
         int32 mem = open("/dev/mem", O_RDONLY | O_SYNC);
         if (mem >= 0) {
-            void *regs = mmap(NULL, 4096, PROT_READ, MAP_SHARED, mem, C5::DPU_PAGE);
+            void *regs = mmap(NULL, 8192, PROT_READ, MAP_SHARED, mem, C5::DPU_PAGE);
             close(mem);
             if (regs != MAP_FAILED)
                 C5::dpu = (volatile uint32 *)regs;

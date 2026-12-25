@@ -8,6 +8,7 @@ The [Sonic Mania decompilation](https://github.com/RSDKModding/Sonic-Mania-Decom
 - **Video:** decoding a Theora frame takes longer than a game frame on this CPU, so `src/C5Video.cpp` replaces the engine's `ProcessVideo` (patched into `Video.cpp`). A video thread decodes up to three frames ahead and converts each to 400x240 straight away. The game thread keeps the engine's timing and only puts up a frame that's ready. If one is late, the last frame stays up a little longer and the game doesn't slow down.
 - **Input:** USB keyboards and gamepads, read from `/dev/input`, and looked for again every 2 seconds, so they can be plugged in while it runs. The touchscreen is left out. Keyboards are the engine's keyboard. Each gamepad is a gamepad to the engine, as on the SDL2 build: the game shows pad buttons (Xbox, PlayStation, Switch or Saturn, from the pad's name), reads both sticks and the triggers as they are, and each pad can be its own player. A pad plugged back in gets its player back. A tap shorter than a frame still counts. Wired Xbox 360 (XInput) pads and their clones aren't in `/dev/input` (the printer's kernel has no `xpad` driver), so the game claims their XInput interface through usbfs (`/dev/bus/usb`) and reads its reports itself, on a thread per pad that waits for each report, so every frame sees the pad as it is right then.
 - **Analog steering in the UFO special stages:** `patch_mania.py` makes the UFO stages turn as far as the left stick is pushed: from a quarter of a full turn at the stick's 0.3 dead zone to a full turn at 0.85, on the ground and in the air. The d-pad, the keyboard and a stick pushed all the way turn exactly as before.
+- **Faster UFO special stages:** the engine transformed, projected and lit every face corner of its 3D models, so a vertex shared by four faces was worked out four times. `src/C5Scene3D.cpp` (patched into `Scene3D.cpp`) does each vertex once per frame and copies it to its corners, with the engine's own arithmetic, and the floor looks a tile up only when the position moves into another one. The picture is the same, pixel for pixel; `C5_FAST=0` turns this off to compare.
 - **Audio:** the printer has no speaker for this, so the sound goes to a browser. The game serves a page on port 8095: open `http://<printer>:8095` on a phone or PC on the same network and tap **Start audio** (`mania.sh` prints the address). It streams 44.1 kHz 16-bit stereo, about 176 KB/s, over a WebSocket, and keeps about 80 ms of it buffered: the page plays up to 2% faster or slower to hold the buffer there, so a Wi-Fi hiccup or the two clocks drifting apart doesn't leave the sound behind the picture (300 ms at most). Up to 4 pages can listen. Nothing is mixed while none is open, so the music waits for you. The page uses `ScriptProcessorNode`, as `AudioWorklet` needs HTTPS.
 
 | Gamepad | Keyboard | In the game |
@@ -25,7 +26,7 @@ The [Sonic Mania decompilation](https://github.com/RSDKModding/Sonic-Mania-Decom
 
 | Variable | Meaning |
 |---|---|
-| `C5_ROTATE` | `3` turns the picture upside down. `mania.sh` matches GrumpyScreen |
+| `C5_ROTATE` | `3` turns the picture upside down. `mania.sh` matches GrumpyScreen or HelixScreen |
 | `C5_BENCH` | Set to print the frame rate, and how long showing each frame takes, every 300 frames |
 | `C5_FB_RAW` | A file to draw into in place of `/dev/fb0`, for running off the printer |
 | `C5_AUDIO_PORT` | The sound page's port, 8095 by default. `0` turns the sound off |
@@ -33,6 +34,7 @@ The [Sonic Mania decompilation](https://github.com/RSDKModding/Sonic-Mania-Decom
 | `C5_DPU` | `0` times page switches by the clock instead of reading the display controller |
 | `C5_PAGES` | `1` draws straight into the shown page, as before: it tears, but works if a display driver ignores page switches |
 | `C5_LOG` | `1` writes the engine's log to `log.txt` (every file loaded, and more). Off by default: no log is kept |
+| `C5_FAST` | `0` turns off the engine shortcuts in `src/C5Scene3D.cpp` and the floor's tile lookup, to compare. They draw the same pixels |
 
 ## Build
 
@@ -45,4 +47,14 @@ It needs `cmake`, `git`, `curl` and `python3`. It checks out the decompilation a
 
 ## Run
 
-Copy `RSDKv5U`, `mania.sh` and `Data.rsdk` into one folder on the printer, then run `mania.sh`. Like Doom's launcher, it won't start during a print, stops GrumpyScreen while the game runs, quits the game if a print starts, and brings GrumpyScreen back afterwards. The game keeps `Settings.ini` and its saves in that folder.
+### As an OpenCreator plugin
+
+```sh
+oc-plugin install https://github.com/FlashForge-C5-Modding-Group/flashmania.git
+```
+
+The install puts the game in `/usr/data/opencreator/plugins/.data/sonic-mania`, which is kept across updates and reinstalls. Copy `Data.rsdk` there over SFTP or scp. A `Data.rsdk` already elsewhere in `/usr/data` is found and linked instead (no second 200 MB copy), with its `Settings.ini` and saves. Then run the `SONIC_MANIA` macro from Fluidd, Mainsail or GrumpyScreen's Console → Macros; `SONIC_MANIA_STOP` quits. The plugin is for SoC installs: on a tunneled printer Klipper runs on the other computer.
+
+### By hand
+
+Copy `RSDKv5U`, `mania.sh` and `Data.rsdk` into one folder on the printer, then run `mania.sh`. Like Doom's launcher, it won't start during a print, stops GrumpyScreen or HelixScreen while the game runs, quits the game if a print starts, and brings the screen back afterwards. The game keeps `Settings.ini` and its saves in that folder. It runs at niceness 10, below Klipper, also when started from a macro.

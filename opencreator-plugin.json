@@ -1,0 +1,17 @@
+{
+  "id": "sonic-mania",
+  "name": "Sonic Mania",
+  "version": "1.1.0",
+  "description": "Sonic Mania on the printer's touchscreen, with a USB gamepad or keyboard. Needs Data.rsdk from your own copy of the game.",
+  "author": "FlashForge C5 Modding Group",
+  "homepage": "https://github.com/FlashForge-C5-Modding-Group/flashmania",
+  "klipper_config": "plugin/sonic-mania.cfg",
+  "restart": ["klipper"],
+  "scripts": {
+    "install": "plugin/install.sh",
+    "update": "plugin/install.sh"
+  },
+  "requires": {
+    "modes": ["soc"]
+  }
+}
