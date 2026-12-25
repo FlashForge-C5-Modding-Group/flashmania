@@ -1,8 +1,8 @@
 #!/bin/sh
-# Runs Sonic Mania on the printer's touchscreen in place of GrumpyScreen or
-# HelixScreen, and puts the screen back afterwards. Won't start during a print,
-# and quits if one starts. Data.rsdk from your copy of the game goes next to
-# this script. See README.md.
+# Runs Sonic Mania on the printer's touchscreen in place of GrumpyScreen,
+# HelixScreen or HappyScreen, and puts the screen back afterwards. Won't start
+# during a print, and quits if one starts. Data.rsdk from your copy of the game
+# goes next to this script. See README.md.
 # MANIA_DIR: the folder with Data.rsdk, RSDKv5U and the saves, by default this
 # script's own (the plugin's start.sh sets its data folder)
 cd "${MANIA_DIR:-$(dirname "$0")}" || exit 1
@@ -39,9 +39,11 @@ fi
 
 # Hold whatever restarts the screen, then stop the screen itself.
 # Letting that go again is all it takes to bring the screen back.
-RESTARTER=$(pids_matching '*40-grumpyscreen.sh*' '*supervise-daemon guppyscreen*' '*41-helixscreen.sh*')
+RESTARTER=$(pids_matching '*40-grumpyscreen.sh*' '*supervise-daemon guppyscreen*' '*41-helixscreen.sh*' \
+    '*42-happyscreen.sh*')
 HELIX=$(pids_matching '*/helixscreen/bin/helix-launcher.sh*' '*/helixscreen/bin/helix-watchdog*' \
     '*/helixscreen/bin/helix-screen*' '*/helixscreen/bin/helix-splash*')
+HAPPY=$(pids_matching '*/happyscreen/happyscreen*')
 WATCHER=
 GAME=
 
@@ -54,6 +56,22 @@ if [ -z "$C5_ROTATE" ]; then
     for pid in $HELIX; do
         tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | grep -q '^HELIX_DISPLAY_ROTATION=270$' && export C5_ROTATE=3
     done
+    # HappyScreen reads DISPLAY_ROTATE from its environment, else display_rotate
+    # from its config: the config folder's copy wins, as in 42-happyscreen.sh
+    if [ -n "$HAPPY" ]; then
+        HAPPY_ROT=
+        for pid in $HAPPY; do
+            HAPPY_ROT=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null |
+                sed -n 's/^DISPLAY_ROTATE=\([0-9][0-9]*\)$/\1/p' | head -n 1)
+            [ -n "$HAPPY_ROT" ] && break
+        done
+        if [ -z "$HAPPY_ROT" ]; then
+            HAPPY_CFG=/usr/data/opencreator/klipper/config/happyscreen.cfg
+            [ -f "$HAPPY_CFG" ] || HAPPY_CFG=/usr/data/happyscreen/happyscreen.cfg
+            HAPPY_ROT=$(sed -n 's/^ *display_rotate: *\([0-9][0-9]*\).*/\1/p' "$HAPPY_CFG" 2>/dev/null | head -n 1)
+        fi
+        [ "$HAPPY_ROT" = 3 ] && export C5_ROTATE=3
+    fi
 fi
 
 restore() {
@@ -73,6 +91,11 @@ for pid in $(pids_matching '*/usr/data/grumpyscreen/grumpyscreen*'); do
     esac
 done
 [ -n "$HELIX" ] && kill $HELIX 2>/dev/null
+for pid in $HAPPY; do
+    case "$(readlink "/proc/$pid/exe")" in
+        */happyscreen*) kill "$pid" ;;
+    esac
+done
 sleep 1
 
 # The sound goes to a browser: open this page on a phone or PC and tap Start audio

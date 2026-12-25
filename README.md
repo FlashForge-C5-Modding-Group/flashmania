@@ -26,7 +26,7 @@ The [Sonic Mania decompilation](https://github.com/RSDKModding/Sonic-Mania-Decom
 
 | Variable | Meaning |
 |---|---|
-| `C5_ROTATE` | `3` turns the picture upside down. `mania.sh` matches GrumpyScreen or HelixScreen |
+| `C5_ROTATE` | `3` turns the picture upside down. `mania.sh` matches GrumpyScreen, HelixScreen or HappyScreen |
 | `C5_BENCH` | Set to print the frame rate, and how long showing each frame takes, every 300 frames |
 | `C5_FB_RAW` | A file to draw into in place of `/dev/fb0`, for running off the printer |
 | `C5_AUDIO_PORT` | The sound page's port, 8095 by default. `0` turns the sound off |
@@ -57,4 +57,4 @@ The install puts the game in `/usr/data/opencreator/plugins/.data/sonic-mania`, 
 
 ### By hand
 
-Copy `RSDKv5U`, `mania.sh` and `Data.rsdk` into one folder on the printer, then run `mania.sh`. Like Doom's launcher, it won't start during a print, stops GrumpyScreen or HelixScreen while the game runs, quits the game if a print starts, and brings the screen back afterwards. The game keeps `Settings.ini` and its saves in that folder. It runs at niceness 10, below Klipper, also when started from a macro.
+Copy `RSDKv5U`, `mania.sh` and `Data.rsdk` into one folder on the printer, then run `mania.sh`. Like Doom's launcher, it won't start during a print, stops GrumpyScreen, HelixScreen or HappyScreen while the game runs, quits the game if a print starts, and brings the screen back afterwards. The game keeps `Settings.ini` and its saves in that folder. It runs at niceness 10, below Klipper, also when started from a macro.
